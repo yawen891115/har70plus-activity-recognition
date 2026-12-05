@@ -9,7 +9,6 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-
 DATA_DIR = Path(__file__).resolve().parent
 SOURCE_URL = "https://archive.ics.uci.edu/static/public/780/har70.zip"
 
