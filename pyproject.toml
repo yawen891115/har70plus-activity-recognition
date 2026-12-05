@@ -1,0 +1,26 @@
+[project]
+name = "har70plus"
+version = "1.0.0"
+description = "Activity recognition from back and thigh accelerometers (HAR70+)"
+requires-python = ">=3.11"
+dependencies = ["numpy>=2.0", "pandas>=2.2", "scikit-learn>=1.5", "joblib", "threadpoolctl"]
+
+[project.optional-dependencies]
+onnx = ["onnx>=1.17", "onnxruntime>=1.20"]
+neural = ["tensorflow>=2.16"]
+report = ["matplotlib"]
+dev = ["pytest", "ruff"]
+
+[tool.setuptools]
+packages = ["har"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]

@@ -1,43 +1,82 @@
-# Human activity recognition with back and thigh accelerometers
+# HAR70+ activity recognition
 
-Code accompanying **Tri-axial Accelerometer Data-driven Senior Activity Recognition: Multi-class Machine Learning Approaches** by Yawen Zheng and Junping Wei (IEEE ICID 2024). The study compares classifiers for seven activities using 2,259,597 labeled readings from 18 adults aged 70–95. Each reading pairs three acceleration axes from the lower back with three from the right thigh at 50 Hz. [Paper](https://doi.org/10.1109/ICID64166.2024.11024862) · [HAR70+ dataset](https://doi.org/10.24432/C5CW3D)
+Code for **Tri-axial Accelerometer Data-driven Senior Activity Recognition: Multi-class Machine Learning
+Approaches** (Zheng & Wei, IEEE ICID 2024, [paper](https://doi.org/10.1109/ICID64166.2024.11024862)). It classifies
+seven activities from two accelerometers, lower back and right thigh, worn by 18 adults aged 70–95
+([HAR70+](https://doi.org/10.24432/C5CW3D): 2,259,597 readings at 50 Hz).
 
-The full-cohort rerun measured **94.26% accuracy** using both sensors, compared with **85.17%** for back only and **87.68%** for thigh only. [Per-activity results and original score records](paper/results/README.md)
+## Results
 
-## Experiments
+Rerun on 2026-12-05 with all 18 participants; every channel is smoothed with a trailing mean over five readings.
+**Readings held out** is the study's protocol: shuffled 10-fold CV (70/30 split for the neural models), so one
+person's readings sit on both sides of the split. **Participants held out** keeps whole people apart (6 folds, three
+people each).
 
-| Track | What you can run | Start here |
-| --- | --- | --- |
-| **1 · Original study** | Compare classical and neural models. The full-cohort random forest uses six trees, a five-sample moving average and shuffled ten-fold cross-validation on readings. The MLP, CNN and LSTM each use a 70/30 holdout. | [Full-cohort notebooks and settings](paper/notebooks/README.md) · [Original scripts](paper/README.md) |
-| **1 · Sensor comparison** | Repeat the full-cohort RF experiment with back axes, thigh axes or both. A separate launcher selects the input columns and executes the original model cells. | [Ablation procedure](paper/analysis/README.md) · [Study results](paper/results/README.md) |
-| **2 · CPU distillation** | Train a small MLP on a forest's class probabilities, quantize the student to INT8, and run inference with ONNX Runtime. A separate evaluation holds out four entire participants. | [Training and inference](extensions/distillation/README.md) · [Weights and evaluation](extensions/distillation/reference/) |
-| **2 · GPU profiling** | Compare the FP32 student's CUDA inference with graph optimizations disabled and enabled. Measure p50/p95 latency, throughput and prediction agreement on identical inputs. | [CUDA benchmark](extensions/gpu/README.md) |
+| Model | Readings held out | Participants held out |
+|---|---:|---:|
+| Random forest (6 trees) | 94.27% | 80.18% |
+| Logistic regression | 76.73% | 75.76% |
+| Gaussian naive Bayes | 82.90% | 81.82% |
+| Quadratic discriminant analysis | 84.30% | 83.69% |
+| MLP | 92.92% | not run |
+| CNN | 92.73% | not run |
+| LSTM | 92.03% | not run |
 
-## Reproduce the study's random forest
+| Random forest input | Readings held out | Macro F1 | Participants held out |
+|---|---:|---:|---:|
+| Back only | 85.21% | 0.526 | 67.43% |
+| Thigh only | 87.70% | 0.534 | 73.78% |
+| Back + thigh | 94.27% | 0.677 | 80.18% |
 
-In a fresh Python 3.11 environment, run these commands from the repository root.
+![Per-activity recall of the random forest for back, thigh and both sensors](results/sensor-recall.png)
+
+- **Shuffled CV flatters flexible models.** The forest loses 14 points when it meets new people; the low-capacity
+  models lose about one.
+- **Two sensors beat either alone** under both protocols.
+- **Sitting and lying are easy; shuffling and stairs are not.** Recall is about 99.9% for sitting and lying, but only
+  13–24% for shuffling and stairs, which are mostly labeled walking; with new people, shuffling recall is 4%.
+  Walking is nearly half of all readings, so accuracy hides this: macro F1 is 0.68.
+
+## Distilled model for CPU
+
+A small MLP trained to reproduce the forest's class probabilities, quantized to INT8 and run with ONNX Runtime.
+
+| Held out | Teacher forest | INT8 student | Forest size | Student size |
+|---|---:|---:|---:|---:|
+| 1 of 10 reading folds | 94.23% | 92.68% | 134.4 MB | 6.2 KB |
+| Four whole participants | 77.34% | 79.52% | 97.8 MB | 6.2 KB |
 
 ```bash
-python -m pip install -r paper/requirements.txt
-python data/prepare.py
-python paper/notebooks/run_model.py rf
+pip install -e ".[onnx]"
+python -m har.predict data/raw/504.csv --limit 8     # classify the first readings of one recording
 ```
 
-The run covers IDs 501–518 and prints fold metrics and a pooled classification report. The same launcher supports `logistic`, `nb`, `qda`, `mlp`, `cnn` and `lstm`; the [notebook guide](paper/notebooks/README.md) lists each model’s evaluation split. The standalone `har70RF.py` is a separate two-participant experiment. The [data guide](data/README.md) includes offline preparation from the original archive. All 18 participant files are verified against their original SHA-256 hashes.
-
-## Try the distilled model
-
-In a fresh Python 3.12 environment, run the bundled INT8 graph on eight synthetic feature vectors generated with a fixed random seed. The recorded accuracy comes from separate evaluations on HAR70+. Each released INT8 graph occupies **6,101 bytes**. The participant-holdout model attained **79.45%** on four unseen participants. A second model attained **92.61%** on the first of the original shuffled row-level folds.
+## Reproduce
 
 ```bash
-python -m pip install numpy==2.3.5 onnxruntime==1.22.1
-python extensions/distillation/predict.py --limit 8
+pip install -e ".[onnx,dev]"                     # add ",neural" for TensorFlow, ",report" for the chart
+python data/prepare.py                           # downloads HAR70+ (CC BY 4.0) and checks every file's hash
+python -m har.classical --models rf logistic nb qda --protocol rows
+python -m har.classical --models rf logistic nb qda --protocol subjects
+python -m har.classical --models rf --sensors back thigh --protocol rows
+python -m har.classical --models rf --sensors back thigh --protocol subjects
+python -m har.neural mlp cnn lstm
+python -m har.distill --protocol subjects --out models/subjects
+python -m har.report                             # prints the tables above
+pytest                                           # 8 tests on synthetic recordings, no dataset needed
 ```
 
-To classify a raw participant CSV or retrain the teacher and student, follow the [CPU instructions](extensions/distillation/README.md). For the optional GPU experiment, the [benchmark instructions](extensions/gpu/README.md) give the hardware requirements and timing protocol.
+The forest takes about 2.5 minutes per 10-fold run and the LSTM about 11 minutes on two CPU cores. Each run writes
+one JSON to `results/` with its accuracies, per-activity recall, confusion matrix, fold scores and library versions.
 
-## Archive and attribution
+## Layout
 
-The [source inventory](paper/source-manifest.tsv) maps all 19 Python scripts, six notebooks and the original formula notes to their filenames in the research archive. All 19 scripts and all notebook source cells preserve the original code and Chinese comments. Three public notebooks omit saved outputs containing individual readings or traces. The inventory records the original and public file hashes. The launchers resolve the research machine's local paths at runtime. [Per-file study guide](paper/README.md) · [Notebook guide](paper/notebooks/README.md)
+| Path | Contents |
+|---|---|
+| `har/` | Data loading, classical CV, neural models, distillation, prediction, report |
+| `results/`, `models/` | Experiment records and the INT8 ONNX students |
+| `data/` | Download script, per-participant SHA-256 manifest, [dataset notes](data/README.md) |
+| `tests/` | Smoothing, fold splits, metrics and the distillation round trip |
+| `archive/` | The original 2023–24 scripts and notebooks, unchanged; see [archive/README.md](archive/README.md) |
 
-HAR70+ was provided by Aleksej Logacjov and Astrid Ustad under CC BY 4.0. The dataset and study have separate citations. [Data credits](data/README.md) · [Study citation](CITATION.cff)
+HAR70+ was provided by Aleksej Logacjov and Astrid Ustad under CC BY 4.0. Cite the study with [CITATION.cff](CITATION.cff).
